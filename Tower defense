@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blooket-Style Tower Defense</title>
+    <style>
+        body { margin: 0; padding: 20px; background-color: #1a252c; color: #ecf0f1; font-family: 'Segoe UI', Tahoma, sans-serif; display: flex; justify-content: center; }
+        #game-container { display: flex; background-color: #2c3e50; padding: 10px; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,0.8); }
+        canvas { background-color: #27ae60; border: 2px solid #1a252c; border-radius: 5px; cursor: crosshair; }
+        #ui-panel { width: 280px; margin-left: 20px; display: flex; flex-direction: column; height: 600px; padding-right: 10px; }
+        
+        #top-controls { display: flex; flex-wrap: wrap; justify-content: space-between; margin-bottom: 10px; gap: 5px; }
+        .control-btn { background-color: #34495e; color: white; border: none; padding: 8px 5px; border-radius: 5px; cursor: pointer; font-weight: bold; flex: 1 1 45%; text-align: center; transition: 0.2s; }
+        .control-btn:hover { background-color: #3b5998; }
+        #reset-btn { background-color: #c0392b; }
+        #reset-btn:hover { background-color: #e74c3c; }
+        #speed-btn { background-color: #8e44ad; }
+        #speed-btn:hover { background-color: #9b59b6; }
+        select.control-btn { appearance: none; background-color: #2980b9; flex: 1 1 100%; }
+
+        .stats { background-color: #1a252c; padding: 15px; border-radius: 5px; margin-bottom: 15px; }
+        .stats h2 { margin: 0 0 10px 0; font-size: 18px; }
+        #tower-scroll { flex-grow: 1; overflow-y: auto; display: flex; flex-direction: column; }
+        .tower-btn { background-color: #34495e; color: white; border: 2px solid transparent; padding: 10px; margin-bottom: 8px; border-radius: 5px; cursor: pointer; text-align: left; transition: 0.2s; }
+        .tower-btn:hover { background-color: #3b5998; }
+        .tower-btn.selected { background-color: #2980b9; border: 2px solid #f1c40f; box-shadow: inset 0 0 10px rgba(0,0,0,0.5); }
+        .tower-name { font-weight: bold; font-size: 14px; }
+        .tower-cost { color: #f1c40f; font-weight: bold; float: right; }
+        .tower-desc { font-size: 11px; color: #bdc3c7; margin-top: 5px; display: block; }
+        #start-wave { background-color: #e67e22; color: white; border: none; padding: 15px; border-radius: 5px; font-size: 18px; font-weight: bold; cursor: pointer; margin-top: 10px; }
+        #start-wave:hover { background-color: #d35400; }
+        #start-wave:disabled { background-color: #7f8c8d; cursor: not-allowed; }
+        
+        #upgrade-panel { background-color: #1a252c; padding: 15px; border-radius: 5px; margin-top: 10px; display: none; border: 2px solid #f39c12; }
+        #upgrade-panel h3 { margin: 0 0 5px 0; color: #f1c40f; font-size: 16px; }
+        .tier-display { font-size: 14px; font-weight: bold; margin-bottom: 10px; }
+        .stat-line { font-size: 12px; margin: 3px 0; color: #bdc3c7; }
+        .stat-line span { color: #2ecc71; font-weight: bold; }
+        #upgrade-btn { background-color: #27ae60; color: white; border: none; padding: 10px; width: 100%; border-radius: 5px; cursor: pointer; font-weight: bold; margin-top: 10px; }
+        #upgrade-btn:hover { background-color: #2ecc71; }
+        #upgrade-btn:disabled { background-color: #7f8c8d; cursor: not-allowed; }
+        
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-thumb { background: #7f8c8d; border-radius: 4px; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    
+    <div id="ui-panel">
+        <div id="top-controls">
+            <button id="mute-btn" class="control-btn" onclick="toggleMute()">🔊 Unmuted</button>
+            <button id="speed-btn" class="control-btn" onclick="toggleSpeed()">⏩ 1x Speed</button>
+            <button id="reset-btn" class="control-btn" onclick="resetGame()">🔄 Reset</button>
+            <select id="map-select" onchange="changeMap()" class="control-btn">
+                <option value="sunny">Sunny Meadow</option>
+                <option value="desert">Wasteland</option>
+                <option value="cave">Abandoned Mine</option>
+                <option value="volcano">Volcano</option>
+            </select>
+        </div>
+        
+        <div class="stats">
+            <h2>Wave: <span id="wave-display">1</span></h2>
+            <h2>Lives: <span id="lives-display">50</span> ❤️</h2>
+            <h2>Money: $<span id="money-display">300</span> 🪙</h2>
+        </div>
+        
+        <div id="tower-scroll">
+            <h3 style="margin-top:0;">Towers</h3>
+            <div id="tower-buttons"></div>
+        </div>
+        
+        <div id="upgrade-panel">
+            <h3 id="upg-title">Tower Name</h3>
+            <div id="upg-tier" class="tier-display">Tier: Basic</div>
+            <div id="upg-stats-container"></div>
+            <button id="upgrade-btn" onclick="upgradeSelectedTower()">Upgrade</button>
+        </div>
+        
+        <button id="start-wave" onclick="startWave()">Start Wave</button>
+    </div>
+</div>
+
+<script>
+    /** 1. LOCAL STORAGE, SPEED & MUTE SETTINGS */
+    let isMuted = false;
+    let isFastForward = false;
+    
+    try { isMuted = localStorage.getItem('td_muted') === 'true'; } catch (e) {}
+    
+    function toggleMute() {
+        isMuted = !isMuted;
+        try { localStorage.setItem('td_muted', isMuted); } catch (e) {}
+        document.getElementById('mute-btn').innerText = isMuted ? '🔇 Muted' : '🔊 Unmuted';
+        if (!isMuted) initAudio();
+    }
+    
+    function toggleSpeed() {
+        isFastForward = !isFastForward;
+        document.getElementById('speed-btn').innerText = isFastForward ? '⏩ 2x Speed' : '⏩ 1x Speed';
+    }
+    
+    function saveGame() {
+        const gameData = {
+            money, lives, wave, map: currentMapKey,
+            towers: towers.map(t => ({ c: t.c, r: t.r, name: t.name, tier: t.tier }))
+        };
+        try { localStorage.setItem('td_save_data', JSON.stringify(gameData)); } catch (e) {}
+    }
+    
+    function loadGame() {
+        document.getElementById('mute-btn').innerText = isMuted ? '🔇 Muted' : '🔊 Unmuted';
+        try {
+            const savedData = localStorage.getItem('td_save_data');
+            if (savedData) {
+                const parsed = JSON.parse(savedData);
+                money = parsed.money; lives = parsed.lives; wave = parsed.wave;
+                if(parsed.map && maps[parsed.map]) {
+                    currentMapKey = parsed.map; currentMap = maps[currentMapKey];
+                    const selectEl = document.getElementById('map-select');
+                    if (selectEl) selectEl.value = currentMapKey;
+                }
+                parsed.towers.forEach(td => {
+                    let loadedTower = new Tower(td.c, td.r, td.name);
+                    loadedTower.tier = td.tier || 0;
+                    towers.push(loadedTower);
+                });
+            }
+        } catch (e) {}
+    }
+    
+    function changeMap() {
+        if (waveActive) {
+            alert("Cannot change map during a wave!");
+            document.getElementById('map-select').value = currentMapKey;
+            return;
+        }
+        currentMapKey = document.getElementById('map-select').value;
+        currentMap = maps[currentMapKey];
+        resetGame(true);
+    }
+
+    function resetGame(force = false) {
+        if (force === true || confirm("Are you sure you want to completely reset your progress?")) {
+            try { localStorage.removeItem('td_save_data'); } catch (e) {}
+            let wasGameOver = gameOver;
+            money = 300; lives = 50; wave = 1;
+            enemies = []; towers = []; projectiles = [];
+            waveActive = false; enemiesToSpawn = 0; spawnTimer = 0;
+            gameOver = false; selectedTowerKey = null; selectedPlacedTower = null;
+            document.querySelectorAll('.tower-btn').forEach(btn => btn.classList.remove('selected'));
+            updateUI();
+            if (wasGameOver) requestAnimationFrame(gameLoop);
+        }
+    }
+
+    /** 2. AUDIO SYNTHESIZER */
+    let audioCtx = null;
+    function initAudio() {
+        if (!audioCtx) {
+            try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } 
+            catch (e) { return; }
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+    function playTone(freq, type, duration, vol, slideFreq = null) {
+        if (isMuted) return;
+        initAudio();
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        if (slideFreq) osc.frequency.exponentialRampToValueAtTime(slideFreq, audioCtx.currentTime + duration);
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + duration);
+    }
+    const sfx = {
+        shoot: () => playTone(600, 'square', 0.1, 0.03, 300),
+        heavyShoot: () => playTone(300, 'sawtooth', 0.2, 0.04, 100),
+        hit: () => playTone(150, 'sawtooth', 0.1, 0.03, 50),
+        pop: () => playTone(400, 'sine', 0.15, 0.05, 800),
+        place: () => playTone(200, 'square', 0.1, 0.05, 100),
+        upgrade: () => playTone(500, 'sine', 0.3, 0.05, 800),
+        error: () => playTone(150, 'sawtooth', 0.15, 0.05, 120),
+        gameOver: () => playTone(100, 'sawtooth', 1.5, 0.1, 30)
+    };
+
+    /** 3. CORE ENGINE & MAP CONFIGURATION */
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const TILE_SIZE = 50;
+    const COLS = canvas.width / TILE_SIZE;
+    const ROWS = canvas.height / TILE_SIZE;
+    
+    let money = 300, lives = 50, wave = 1;
+    let enemies = [], towers = [], projectiles = [];
+    let waveActive = false, enemiesToSpawn = 0, spawnTimer = 0, gameOver = false;
+    let mouseX = 0, mouseY = 0, selectedTowerKey = null, selectedPlacedTower = null;
+    
+    const maps = {
+        sunny: {
+            name: "Sunny Meadow", bg: "#27ae60", pathOutline: "#d35400", pathFill: "#e67e22",
+            paths: [ [ [0, 2], [4, 2], [4, 9], [10, 9], [10, 3], [14, 3], [14, 12] ] ]
+        },
+        desert: {
+            name: "Wasteland", bg: "#d4a373", pathOutline: "#8b5a2b", pathFill: "#cd853f",
+            paths: [ [ [5, -1], [5, 5], [2, 5], [2, 10], [12, 10], [12, 3], [16, 3] ] ]
+        },
+        cave: {
+            name: "Abandoned Mine", bg: "#4a4e69", pathOutline: "#22223b", pathFill: "#9a8c98",
+            paths: [ [ [16, 8], [3, 8], [3, 2], [12, 2], [12, 5], [7, 5], [7, 12] ] ]
+        },
+        volcano: {
+            name: "Volcano", bg: "#2b0a0a", pathOutline: "#800000", pathFill: "#ff4500",
+            paths: [ [ [0, 10], [13, 10], [13, 7], [3, 7], [3, 4], [13, 4], [13, 1], [16, 1] ] ]
+        }
+    };
+    let currentMapKey = 'sunny';
+    let currentMap = maps[currentMapKey];
+    const tiers = ["Basic", "Wood", "Stone", "Iron", "Gold", "Diamond", "Platinum"];
+    const tierColors = ["#ffffff", "#8B4513", "#7f8c8d", "#bdc3c7", "#f1c40f", "#00FFFF", "#e5e4e2"];
+
+    /** 4. TOWER DICTIONARY */
+    const towerTypes = {
+        "Flame Dragon": { type: "damage", cost: 150, range: 100, damage: 6, cooldown: 162, color: "#e74c3c", proj: "splash", desc: "Continuous splash fire.", sfx: "shoot" },
+        "Pig Bomber": { type: "damage", cost: 200, range: 125, damage: 10, cooldown: 216, color: "#ffb6c1", proj: "explosive", desc: "Heavy AoE explosions.", sfx: "heavyShoot" },
+        "Owl Sniper": { type: "damage", cost: 250, range: 450, damage: 10, cooldown: 240, color: "#8e44ad", proj: "laser", desc: "Infinite range boss chipper.", sfx: "shoot" },
+        "Rocket Unicorn": { type: "damage", cost: 300, range: 250, damage: 10, cooldown: 180, color: "#9b59b6", proj: "true_damage", desc: "Homing missiles deal % damage.", sfx: "heavyShoot" },
+        "Splashy Goldfish": { type: "damage", cost: 50, range: 0, damage: 4, cooldown: 90, color: "#f39c12", proj: "backtrack_fish", desc: "Spawns backwards-swimming fish.", sfx: "shoot" },
+        "Penguin": { type: "support", cost: 100, range: 150, aura: "slow", buffAmount: 0.15, color: "#3498db", desc: "15% Slow aura in a 3-block zone." },
+        "The King": { type: "support", cost: 300, range: 150, aura: "reload", buffAmount: 0.15, color: "#f1c40f", desc: "15% Reload reduction aura." },
+        "The Queen": { type: "support", cost: 300, range: 150, aura: "damage", buffAmount: 0.15, color: "#bdc3c7", desc: "15% Damage increase aura." },
+        "The President": { type: "support", cost: 300, range: 150, aura: "range", buffAmount: 0.15, color: "#2980b9", desc: "15% Range increase aura." },
+        "Toucan": { type: "support", cost: 200, range: 0, aura: "income", tokensPerWave: 10, color: "#2c3e50", desc: "Generates bonus gold per wave." },
+        "Hacker": { type: "damage", cost: 800, range: 250, damage: 20, cooldown: 120, color: "#2ecc71", proj: "boomerang", desc: "Throws a returning boomerang.", sfx: "shoot" },
+        "Alien": { type: "damage", cost: 800, range: 250, damage: 5, cooldown: 30, color: "#9b59b6", proj: "laser", desc: "Rapid fires lasers.", sfx: "shoot" }
+    };
+
+    /** 5. PIXEL ART PALETTES & SPRITES */
+    const palettes = {
+        'R': '#e74c3c', 'O': '#e67e22', 'Y': '#f1c40f', 'P': '#ffb6c1',
+        'B': '#8B4513', 'W': '#ffffff', 'G': '#95a5a6', 'K': '#000000',
+        'U': '#3498db', 'F': '#f39c12', 'C': '#00FFFF', '.': 'transparent',
+        'Q': '#bdc3c7', 'D': '#8e44ad', 'M': '#2ecc71'
+    };
+    
+    const towerSprites = {
+        "Flame Dragon": [
+            ". . . . R R R R R . . . . . .", ". . . R R O O O R R . . . . .", ". . R R O Y Y Y O R R . . . .",
+            ". R R O Y Y Y Y Y O R R . . .", ". R O Y Y W K W Y Y O R . . .", "R R O Y Y W K W Y Y O R R . .",
+            "R O Y Y Y Y Y Y Y Y Y O R . .", "R O Y Y R R R R R Y Y O R R .", "R O Y Y Y R R R Y Y Y O R R R",
+            ". R O Y Y Y Y Y Y Y O R O O O", ". R R O Y Y Y Y Y O R R Y Y O", ". . R R O O O O O R R . O Y O",
+            ". . . R R R R R R R . . . O O", ". . . . . R R R . . . . . . .", ". . . . . . R . . . . . . . ."
+        ],
+        "Pig Bomber": [
+            ". . . . P P P P P P . . . . .", ". . . P P P P P P P P . . . .", ". . P P P K P P K P P P . . .",
+            ". P P P K W P P K W P P P . .", ". P P P P P P P P P P P P . .", "P P P P P R R R R P P P P P .",
+            "P P P P P R K K R P P P P P .", "P P P P P R R R R P P P P P .", "P P P P P P P P P P P P P P K",
+            ". P P P P P P P P P P P P K K", ". . P P P P P P P P P P K O O", ". . . P P P P P P P P . O Y O",
+            ". . . P P . . . . P P . . O .", ". . P P P . . . . P P P . . .", ". . P P . . . . . . P P . . ."
+        ],
+        "Owl Sniper": [
+            ". B B . . . . . . . . . B B .", "B B B B . . . . . . . B B B B", "B B B B B B B B B B B B B B B",
+            "B B W W W B B B B B W W W B B", "B W W K W W B B B W W K W W B", "B W K W K W B B B W K W K W B",
+            "B W W K W W B Y B W W K W W B", "B B W W W B Y Y Y B W W W B B", "B B B B B B B Y B B B B B B B",
+            "B B B B B B B B B B B B B B B", "B B B B B B B B B B B B B B B", ". B B B B B B B B B B B B B .",
+            ". . B B B B B B B B B B B . .", ". . . Y Y . . . . . Y Y . . .", ". . Y Y Y Y . . . Y Y Y Y . ."
+        ],
+        "Rocket Unicorn": [
+            ". . . . . . . . . . . . Y . .", ". . . . . . . . . . . Y Y . .", ". . . . . . . . . . Y Y Y . .",
+            ". . . . . . W W W Y Y . . . .", ". . . . . W W W W W . . . . .", ". . . . W W K W K W W . . . .",
+            ". . . . W W W W W W W P P . .", ". . . W W W W W W W W P P P .", ". . W W W W W W W W W P P P P",
+            ". W W W W W . . . W W W . . .", "W W W W W . . . . . W W W . .", "W W W W . . . . . . . W W . .",
+            "W W W . . . . . . . . W W . .", "Y Y Y . . . . . . . . Y Y Y .", "O O . . . . . . . . . . O O ."
+        ],
+        "Splashy Goldfish": [
+            ". . . . . . . O O O . . . . .", ". . . . . O O O O O O O . . .", ". . . O O O O O O O O O . . .",
+            ". . O O O O O O O K O O . . .", "O O O O O O O O O W O O O . .", "O W O O O O O W W W W O O . .",
+            "O O O O O O O O O O O O . . .", ". . O O . . . O O O O O . . .", ". . . . . . . . . O O . . . .",
+            ". . . . . . . . . . . . . . .", ". . . . . . . . . . . . . . .", ". . . . . . . . . . . . . . .",
+            ". . . . . . . . . . . . . . .", ". . . . . . . . . . . . . . .", ". . . . . . . . . . . . . . ."
+        ],
+        "Penguin": [
+            ". . . . . K K K K K . . . . .", ". . . . K W W W W W K . . . .", ". . . K W W W W W W W K . . .",
+            ". . . K W K W W W K W K . . .", ". . . K W W W W W W W K . . .", ". . . K W Y Y Y Y Y W K . . .",
+            ". . K K K W W W W W K K K . .", ". K W K K W W W W W K K W K .", ". K W K K W W W W W K K W K .",
+            ". K W K K W W W W W K K W K .", ". . K K K W W W W W K K K . .", ". . . K K W W W W W K K . . .",
+            ". . . K K W W W W W K K . . .", ". . . . Y Y . . . Y Y . . . .", ". . . Y Y Y . . . Y Y Y . . ."
+        ],
+        "The King": [
+            "Y . . . Y . . . Y . . . Y . .", "Y Y . . Y Y . Y Y . . Y Y . .", "Y Y Y . Y Y Y Y Y . Y Y Y . .",
+            "Y Y Y Y Y Y Y Y Y Y Y Y Y . .", "Y Y Y Y Y Y Y Y Y Y Y Y Y . .", "Y Y Y Y Y Y Y Y Y Y Y Y Y . .",
+            "Y Y Y W W Y Y Y W W Y Y Y . .", "Y Y Y W K W Y W K W Y Y Y . .", "Y Y Y W W W Y W W W Y Y Y . .",
+            "Y Y Y Y Y Y Y Y Y Y Y Y Y . .", "Y Y Y Y Y Y Y Y Y Y Y Y Y . .", "Y Y O O O O O O O O O Y Y . .",
+            "Y Y O O O O O O O O O Y Y . .", "Y Y Y Y Y Y Y Y Y Y Y Y Y . .", "Y Y Y Y Y Y Y Y Y Y Y Y Y . ."
+        ],
+        "The Queen": [
+            "Q . . . Q . . . Q . . . Q . .", "Q Q . . Q Q . Q Q . . Q Q . .", "Q D Q . Q D Q D Q . Q D Q . .",
+            "Q D Q Q Q D Q D Q Q Q D Q . .", "Q Q Q Q Q Q Q Q Q Q Q Q Q . .", "Q Q Q Q Q Q Q Q Q Q Q Q Q . .",
+            "Q Q Q W W Q Q Q W W Q Q Q . .", "Q Q Q W K W Q W K W Q Q Q . .", "Q Q Q W W W Q W W W Q Q Q . .",
+            "Q Q Q Q Q Q Q Q Q Q Q Q Q . .", "Q Q Q Q Q Q Q Q Q Q Q Q Q . .", "Q Q P P P P P P P P P Q Q . .",
+            "Q Q P P P P P P P P P Q Q . .", "Q Q Q Q Q Q Q Q Q Q Q Q Q . .", "Q Q Q Q Q Q Q Q Q Q Q Q Q . ."
+        ],
+        "The President": [
+            ". . . . . W W W W W . . . . .", ". . . . W W W W W W W . . . .", ". . . . W K W W W K W . . . .",
+            ". . . . W W W W W W W . . . .", ". . . . . W W W W W . . . . .", ". . U U U W W W W W U U U . .",
+            ". U U U U U U W U U U U U U .", "U U U U U U U R U U U U U U U", "U U U U U U U R U U U U U U U",
+            "U U U U U U U R U U U U U U U", "U U U U U U U R U U U U U U U", "U U U U U U U U U U U U U U U",
+            "U U U U U U U U U U U U U U U", ". . K K K . . . . . K K K . .", ". K K K K K . . . K K K K K ."
+        ],
+        "Toucan": [
+            ". . . . . K K K K K K . . . .", ". . . . K K K K K K K K . . .", ". . . K K K K K K K K K K . .",
+            ". . K K K W W W K K K K K . .", ". . K K W W W K W K K K K . .", ". . K K W W K K W K K K K . .",
+            ". . K K W W W W W K K K K . .", ". . K K K W W W W K K K K O O", ". . . K K K K K K K K K O Y Y",
+            ". . . . K K K K K K K O Y Y Y", ". . . . . K K K K K O Y Y Y .", ". . . . . K K K K K K O Y . .",
+            ". . . . K K K K K K K K . . .", ". . . K K . . . . K K . . . .", ". . K K . . . . . . K K . . ."
+        ],
+        "Hacker": [
+            ". . . . K K K K K K K . . . .", ". . . K M M M M M M M K . . .", ". . K M K K M M M K K M K . .",
+            ". . K M K K M M M K K M K . .", ". . K M M M M M M M M M K . .", ". . K K M M K K K M M K K . .",
+            ". K M M K M M M M M K M M K .", ". K M M M K K K K K M M M K .", ". K M M M M M M M M M M M K .",
+            ". K M M M M M M M M M M M K .", ". . K M M M M M M M M M K . .", ". . K M M M M M M M M M K . .",
+            ". . . K K K K K K K K K . . .", ". . . . . . . . . . . . . . .", ". . . . . . . . . . . . . . ."
+        ],
+        "Alien": [
+            ". . . . M M M M M M M . . . .", ". . . M M M M M M M M M . . .", ". . M M M M M M M M M M M . .",
+            ". M M K K K M M M K K K M M .", ". M M K K K M M M K K K M M .", ". M M K K K M M M K K K M M .",
+            ". M M M M M M M M M M M M M .", ". . M M M M M M M M M M M . .", ". . . M M M M M M M M M . . .",
+            ". . . . M M M M M M M . . . .", ". . . . M M M K M M M . . . .", ". . . . . M K K K M . . . . .",
+            ". . . . . . K K K . . . . . .", ". . . . . . . . . . . . . . .", ". . . . . . . . . . . . . . ."
+        ]
+    };
+
+    function drawPixelSprite(ctx, name, cx, cy) {
+        const sprite = towerSprites[name];
+        if (!sprite) return;
+        const pixelSize = 3;
+        const cols = sprite[0].replace(/ /g, '').length;
+        const rows = sprite.length;
+        const startX = cx - (cols * pixelSize) / 2;
+        const startY = cy - (rows * pixelSize) / 2;
+        
+        for (let r = 0; r < rows; r++) {
+            let row = sprite[r].split(' ');
+            for (let c = 0; c < row.length; c++) {
+                if (row[c] !== '.') {
+                    ctx.fillStyle = palettes[row[c]];
+                    ctx.fillRect(startX + c * pixelSize, startY + r * pixelSize, pixelSize, pixelSize);
+                }
+            }
+        }
+    }
+
+    /** 6. UI GENERATION & UPGRADES */
+    function initUI() {
+        loadGame();
+        const container = document.getElementById('tower-buttons');
+        for (let key in towerTypes) {
+            let t = towerTypes[key];
+            let btn = document.createElement('button');
+            btn.className = 'tower-btn';
+            btn.id = 'btn-' + key;
+            btn.onclick = () => selectTower(key);
+            btn.innerHTML = `<span class="tower-name">${key}</span><span class="tower-cost">$${t.cost}</span><br><span class="tower-desc">${t.desc}</span>`;
+            container.appendChild(btn);
+        }
+        updateUI();
+    }
+
+    function updateUI() {
+        document.getElementById('money-display').innerText = Math.floor(money);
+        document.getElementById('lives-display').innerText = lives;
+        document.getElementById('wave-display').innerText = wave;
+        document.getElementById('start-wave').disabled = waveActive;
+        
+        const upgPanel = document.getElementById('upgrade-panel');
+        if (selectedPlacedTower) {
+            upgPanel.style.display = 'block';
+            const t = selectedPlacedTower;
+            const stats = t.getStats();
+            
+            document.getElementById('upg-title').innerText = t.name;
+            document.getElementById('upg-tier').innerText = `Tier: ${tiers[t.tier]}`;
+            document.getElementById('upg-tier').style.color = tierColors[t.tier];
+            
+            let statsHtml = '';
+            if (t.baseType.type === 'damage') {
+                statsHtml += `<div class="stat-line">Damage: <span>${stats.damage.toFixed(1)}</span></div>`;
+                statsHtml += `<div class="stat-line">Range: <span>${stats.range.toFixed(0)}</span></div>`;
+                statsHtml += `<div class="stat-line">Fire Rate: <span>${(60 / stats.cooldown).toFixed(2)} /sec</span></div>`;
+            } else {
+                statsHtml += `<div class="stat-line">Range: <span>${stats.range > 0 ? stats.range.toFixed(0) : 'Global'}</span></div>`;
+                if (stats.buffAmount) statsHtml += `<div class="stat-line">Buff Amount: <span>${(stats.buffAmount * 100).toFixed(0)}%</span></div>`;
+                if (stats.tokensPerWave) statsHtml += `<div class="stat-line">Gold: <span>+${stats.tokensPerWave.toFixed(0)} /wave</span></div>`;
+            }
+            document.getElementById('upg-stats-container').innerHTML = statsHtml;
+            
+            const upgBtn = document.getElementById('upgrade-btn');
+            if (t.tier < tiers.length - 1) {
+                let cost = t.getUpgradeCost();
+                upgBtn.innerText = `Upgrade to ${tiers[t.tier + 1]} ($${cost})`;
+                upgBtn.disabled = money < cost;
+            } else {
+                upgBtn.innerText = `MAX TIER REACHED`;
+                upgBtn.disabled = true;
+            }
+        } else {
+            upgPanel.style.display = 'none';
+        }
+    }
+
+    function selectTower(key) {
+        selectedTowerKey = key;
+        selectedPlacedTower = null;
+        document.querySelectorAll('.tower-btn').forEach(btn => btn.classList.remove('selected'));
+        document.getElementById('btn-' + key).classList.add('selected');
+        updateUI();
+    }
+
+    function upgradeSelectedTower() {
+        if (!selectedPlacedTower || selectedPlacedTower.tier >= tiers.length - 1) return;
+        let cost = selectedPlacedTower.getUpgradeCost();
+        if (money >= cost) {
+            money -= cost;
+            selectedPlacedTower.tier++;
+            sfx.upgrade();
+            updateUI();
+            saveGame();
+        }
+    }
+
+    /** 7. CLASSES */
+    class Enemy {
+        constructor(waveNum, variantType) {
+            this.path = currentMap.paths[Math.floor(Math.random() * currentMap.paths.length)];
+            this.pathIndex = 0;
+            this.x = this.path[0][0] * TILE_SIZE + TILE_SIZE / 2;
+            this.y = this.path[0][1] * TILE_SIZE + TILE_SIZE / 2;
+            
+            this.variant = variantType;
+            let baseHp = 10;
+            let scalingFactor = waveNum < 20 ? 1.05 : (waveNum < 50 ? 1.08 : 1.10);
+            let calculatedHp = baseHp * Math.pow(scalingFactor, waveNum);
+            
+            if (this.variant === "Blue") {
+                this.maxHealth = calculatedHp * 1.0; this.speed = 2.0; this.color = "#3498db"; this.reward = 5; this.damage = 1;
+            } else if (this.variant === "Green") {
+                this.maxHealth = calculatedHp * 2.5; this.speed = 1.5; this.color = "#2ecc71"; this.reward = 8; this.damage = 2;
+            } else if (this.variant === "Red") {
+                this.maxHealth = calculatedHp * 5.0; this.speed = 1.2; this.color = "#e74c3c"; this.reward = 12; this.damage = 3;
+            } else if (this.variant === "Purple") {
+                this.maxHealth = calculatedHp * 3.5; this.speed = 2.5; this.color = "#8e44ad"; this.reward = 15; this.damage = 4;
+            } else if (this.variant === "Boss") {
+                this.maxHealth = calculatedHp * 30.0; this.speed = 0.6; this.color = "#000000"; this.reward = 100; this.damage = 15;
+            }
+            
+            this.health = this.maxHealth;
+            this.radius = this.variant === "Boss" ? 22 : 14;
+            this.updateTarget();
+        }
+
+        updateTarget() {
+            if (this.pathIndex < this.path.length - 1) {
+                this.pathIndex++;
+                this.targetX = this.path[this.pathIndex][0] * TILE_SIZE + TILE_SIZE / 2;
+                this.targetY = this.path[this.pathIndex][1] * TILE_SIZE + TILE_SIZE / 2;
+            } else {
+                this.targetX = null;
+            }
+        }
+
+        update() {
+            if (this.targetX === null) return;
+            const dx = this.targetX - this.x, dy = this.targetY - this.y;
+            const dist = Math.hypot(dx, dy);
+            
+            // Apply Penguin Slow Aura
+            let actualSpeed = this.speed;
+            let slowDebuff = 0;
+            for (let t of towers) {
+                if (t.baseType.aura === "slow") {
+                    let stats = t.getStats();
+                    if (Math.hypot(this.x - t.x, this.y - t.y) <= stats.range) {
+                        slowDebuff = Math.max(slowDebuff, stats.buffAmount);
+                    }
+                }
+            }
+            actualSpeed *= (1 - slowDebuff);
+            
+            if (dist < actualSpeed) {
+                this.x = this.targetX; this.y = this.targetY;
+                this.updateTarget();
+                if (this.targetX === null) {
+                    lives -= this.damage; sfx.error(); updateUI();
+                    if (lives <= 0 && !gameOver) { gameOver = true; sfx.gameOver(); }
+                    return true;
+                }
+            } else {
+                this.x += (dx / dist) * actualSpeed; this.y += (dy / dist) * actualSpeed;
+            }
+            return false;
+        }
+
+        draw() {
+            ctx.fillStyle = this.color;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fill();
+            
+            if (this.variant === "Boss") {
+                ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 3; ctx.stroke();
+            } else {
+                ctx.strokeStyle = '#2c3e50'; ctx.lineWidth = 1; ctx.stroke();
+            }
+            
+            const hpPercent = this.health / this.maxHealth;
+            ctx.fillStyle = 'red'; ctx.fillRect(this.x - 15, this.y - 20, 30, 4);
+            ctx.fillStyle = '#2ecc71'; ctx.fillRect(this.x - 15, this.y - 20, 30 * hpPercent, 4);
+        }
+    }
+
+    class Tower {
+        constructor(c, r, typeKey) {
+            this.c = c; this.r = r;
+            this.x = c * TILE_SIZE + TILE_SIZE / 2;
+            this.y = r * TILE_SIZE + TILE_SIZE / 2;
+            this.name = typeKey;
+            this.baseType = towerTypes[typeKey];
+            this.cooldownTimer = 0; this.angle = 0;
+            this.tier = 0; this.spinDuration = 0;
+        }
+
+        getStats() {
+            let mult = Math.pow(1.2, this.tier);
+            return {
+                damage: this.baseType.damage ? this.baseType.damage * mult : 0,
+                range: this.baseType.range ? this.baseType.range * mult : 0,
+                cooldown: this.baseType.cooldown ? this.baseType.cooldown / mult : 0,
+                buffAmount: this.baseType.buffAmount ? this.baseType.buffAmount * mult : 0,
+                tokensPerWave: this.baseType.tokensPerWave ? this.baseType.tokensPerWave * mult : 0
+            };
+        }
+
+        getUpgradeCost() {
+            return Math.floor(this.baseType.cost * 0.75 * Math.pow(1.5, this.tier));
+        }
+
+        update() {
+            if (this.baseType.type === "support") return;
+            if (this.cooldownTimer > 0) this.cooldownTimer--;
+            
+            if (this.spinDuration > 0) {
+                this.angle += (Math.PI * 2) / 20; this.spinDuration--;
+            } else if (this.name === "Splashy Goldfish") {
+                this.angle = 0;
+            }
+            
+            let stats = this.getStats();
+            let reloadBuff = 0, damageBuff = 0, rangeBuff = 0;
+            
+            // Check for King, Queen, President Auras
+            for (let other of towers) {
+                if (other.baseType.type === "support") {
+                    let otherStats = other.getStats();
+                    if (Math.hypot(other.x - this.x, other.y - this.y) <= otherStats.range) {
+                        if (other.baseType.aura === "reload") reloadBuff = Math.max(reloadBuff, otherStats.buffAmount);
+                        if (other.baseType.aura === "damage") damageBuff = Math.max(damageBuff, otherStats.buffAmount);
+                        if (other.baseType.aura === "range") rangeBuff = Math.max(rangeBuff, otherStats.buffAmount);
+                    }
+                }
+            }
+            
+            let effectiveDamage = stats.damage * (1 + damageBuff);
+            let effectiveRange = stats.range * (1 + rangeBuff);
+            let effectiveCooldown = stats.cooldown * (1 - reloadBuff);
+
+            if (this.name === "Splashy Goldfish") {
+                if (waveActive && this.cooldownTimer <= 0) {
+                    projectiles.push(new Projectile(this.x, this.y, null, effectiveDamage, this.baseType.proj, effectiveRange));
+                    this.cooldownTimer = effectiveCooldown;
+                    this.spinDuration = 20; sfx.shoot();
+                }
+                return;
+            }
+
+            let target = null;
+            let minDistance = effectiveRange;
+            
+            for (let enemy of enemies) {
+                let dist = Math.hypot(enemy.x - this.x, enemy.y - this.y);
+                if (dist < minDistance) { minDistance = dist; target = enemy; }
+            }
+            
+            if (target) {
+                this.angle = Math.atan2(target.y - this.y, target.x - this.x);
+                if (this.cooldownTimer <= 0) {
+                    projectiles.push(new Projectile(this.x, this.y, target, effectiveDamage, this.baseType.proj, effectiveRange));
+                    this.cooldownTimer = effectiveCooldown;
+                    if (this.baseType.sfx === "shoot") sfx.shoot();
+                    else if (this.baseType.sfx === "heavyShoot") sfx.heavyShoot();
+                }
+            }
+        }
+
+        draw() {
+            // Draw Blue Ice Aura for Penguin
+            if (this.baseType.aura === "slow") {
+                ctx.fillStyle = 'rgba(52, 152, 219, 0.2)'; 
+                ctx.beginPath(); ctx.arc(this.x, this.y, this.getStats().range, 0, Math.PI*2); ctx.fill();
+            }
+
+            // Draw Base
+            ctx.fillStyle = tierColors[this.tier];
+            ctx.beginPath();
+            ctx.rect(this.x - 22, this.y - 22, 44, 44);
+            
+            // Add Spikes for Tier 4 (Gold), 5 (Diamond), and 6 (Platinum)
+            if (this.tier >= 4) {
+                const sl = 10;
+                ctx.moveTo(this.x - 22, this.y - 22); ctx.lineTo(this.x - 22 - sl, this.y - 22 - sl); ctx.lineTo(this.x - 10, this.y - 22); ctx.lineTo(this.x - 22, this.y - 10);
+                ctx.moveTo(this.x + 22, this.y - 22); ctx.lineTo(this.x + 22 + sl, this.y - 22 - sl); ctx.lineTo(this.x + 10, this.y - 22); ctx.lineTo(this.x + 22, this.y - 10);
+                ctx.moveTo(this.x - 22, this.y + 22); ctx.lineTo(this.x - 22 - sl, this.y + 22 + sl); ctx.lineTo(this.x - 10, this.y + 22); ctx.lineTo(this.x - 22, this.y + 10);
+                ctx.moveTo(this.x + 22, this.y + 22); ctx.lineTo(this.x + 22 + sl, this.y + 22 + sl); ctx.lineTo(this.x + 10, this.y + 22); ctx.lineTo(this.x + 22, this.y + 10);
+            }
+            ctx.fill();
+
+            // Minecraft Enchantment Glimmer Effect for High Tiers
+            if (this.tier >= 4) {
+                ctx.save();
+                ctx.clip();
+                let time = Date.now() / 15;
+                let offset = time % 120;
+                ctx.translate(this.x - 60 + offset, this.y - 40);
+                ctx.rotate(Math.PI / 4);
+                ctx.fillStyle = "rgba(180, 50, 255, 0.45)";
+                ctx.fillRect(0, -30, 15, 100);
+                ctx.fillRect(22, -30, 8, 100);
+                ctx.restore();
+            }
+
+            // Inner pedestal
+            ctx.fillStyle = '#34495e';
+            ctx.fillRect(this.x - 18, this.y - 18, 36, 36);
+            
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            if (this.baseType.type === "damage") ctx.rotate(this.angle);
+            drawPixelSprite(ctx, this.name, 0, 0);
+            ctx.restore();
+            
+            if (this === selectedPlacedTower) {
+                ctx.strokeStyle = '#f39c12'; ctx.lineWidth = 3;
+                let rangeDraw = this.getStats().range || 25;
+                if (this.baseType.type === "damage") {
+                    let rangeBuff = 0;
+                    for (let other of towers) {
+                        if (other.baseType.aura === "range" && Math.hypot(other.x - this.x, other.y - this.y) <= other.getStats().range) {
+                            rangeBuff = Math.max(rangeBuff, other.getStats().buffAmount);
+                        }
+                    }
+                    rangeDraw *= (1 + rangeBuff);
+                }
+                ctx.beginPath(); ctx.arc(this.x, this.y, rangeDraw, 0, Math.PI*2); ctx.stroke();
+            } else if (this.baseType.type === "support") {
+                ctx.strokeStyle = this.baseType.color; ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.arc(this.x, this.y, 22, 0, Math.PI*2); ctx.stroke();
+            }
+        }
+    }
+
+    class Projectile {
+        constructor(x, y, target, damage, type, range = 250) {
+            this.x = x; this.y = y; this.target = target;
+            this.damage = damage; this.type = type;
+            this.speed = 10; this.angle = 0;
+            this.maxDist = range;
+            
+            if (this.type === "backtrack_fish") {
+                this.speed = 5;
+                this.fishPath = currentMap.paths[Math.floor(Math.random() * currentMap.paths.length)];
+                const lastNode = this.fishPath[this.fishPath.length - 1];
+                this.x = lastNode[0] * TILE_SIZE + TILE_SIZE / 2;
+                this.y = lastNode[1] * TILE_SIZE + TILE_SIZE / 2;
+                this.pathIndex = this.fishPath.length - 2;
+                this.piercedEnemies = []; this.pierce = 5;
+            } else if (this.type === "boomerang") {
+                let dx = this.target.x - this.x;
+                let dy = this.target.y - this.y;
+                let dist = Math.hypot(dx, dy) || 1;
+                this.vx = (dx/dist) * this.speed;
+                this.vy = (dy/dist) * this.speed;
+                this.startX = this.x;
+                this.startY = this.y;
+                this.returning = false;
+                this.hitEnemies = [];
+            }
+        }
+
+        update() {
+            if (this.type === "backtrack_fish") {
+                if (this.pathIndex < 0) return true;
+                let pX = this.fishPath[this.pathIndex][0] * TILE_SIZE + TILE_SIZE / 2;
+                let pY = this.fishPath[this.pathIndex][1] * TILE_SIZE + TILE_SIZE / 2;
+                let pdx = pX - this.x, pdy = pY - this.y;
+                let pdist = Math.hypot(pdx, pdy);
+                
+                this.angle = Math.atan2(pdy, pdx);
+                if (pdist < this.speed) {
+                    this.x = pX; this.y = pY; this.pathIndex--;
+                } else {
+                    this.x += (pdx / pdist) * this.speed; this.y += (pdy / pdist) * this.speed;
+                }
+                
+                for (let e of enemies) {
+                    if (!this.piercedEnemies.includes(e) && Math.hypot(e.x - this.x, e.y - this.y) < e.radius + 15) {
+                        e.health -= this.damage;
+                        this.piercedEnemies.push(e); this.pierce--; sfx.hit();
+                        if (this.pierce <= 0) return true;
+                    }
+                }
+                return false;
+            } else if (this.type === "boomerang") {
+                this.angle += 0.3; // Give it a spinning effect
+                
+                if (this.returning) {
+                    let dx = this.startX - this.x, dy = this.startY - this.y;
+                    let dist = Math.hypot(dx, dy) || 1;
+                    if (dist < this.speed) return true; // Returns to tower and destroys
+                    this.x += (dx/dist) * this.speed;
+                    this.y += (dy/dist) * this.speed;
+                } else {
+                    this.x += this.vx; this.y += this.vy;
+                    if (Math.hypot(this.x - this.startX, this.y - this.startY) >= this.maxDist) {
+                        this.returning = true;
+                        this.hitEnemies = []; // Reset hit-list to hit enemies again on the way back!
+                    }
+                }
+                
+                for (let e of enemies) {
+                    if (!this.hitEnemies.includes(e) && Math.hypot(e.x - this.x, e.y - this.y) < e.radius + 15) {
+                        e.health -= this.damage;
+                        this.hitEnemies.push(e);
+                        sfx.hit();
+                    }
+                }
+                return false; // Boomerangs don't get destroyed on hit
+            }
+            
+            if (!enemies.includes(this.target)) return true;
+            
+            const dx = this.target.x - this.x, dy = this.target.y - this.y;
+            const dist = Math.hypot(dx, dy);
+            this.angle = Math.atan2(dy, dx);
+            
+            if (dist < this.speed + this.target.radius) {
+                sfx.hit();
+                if (this.type === "true_damage") {
+                    let bonus = Math.min(this.damage * 5, this.target.health * 0.15);
+                    this.target.health -= (this.damage + bonus);
+                } else if (this.type === "splash" || this.type === "explosive") {
+                    let radius = this.type === "explosive" ? 80 : 50;
+                    for(let e of enemies) {
+                        if (Math.hypot(e.x - this.target.x, e.y - this.target.y) <= radius) e.health -= this.damage;
+                    }
+                } else {
+                    this.target.health -= this.damage;
+                }
+                return true;
+            } else {
+                this.x += (dx / dist) * this.speed; this.y += (dy / dist) * this.speed;
+            }
+            return false;
+        }
+
+        draw() {
+            if (this.type === "backtrack_fish") {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                ctx.fillStyle = "#e67e22";
+                ctx.beginPath(); ctx.ellipse(0, 0, 11, 7, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(-16, -7); ctx.lineTo(-16, 7); ctx.fill();
+                ctx.fillStyle = "white"; ctx.beginPath(); ctx.arc(4, -2, 3, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = "black"; ctx.beginPath(); ctx.arc(5, -2, 1.5, 0, Math.PI*2); ctx.fill();
+                ctx.restore();
+            } else if (this.type === "boomerang") {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = "#2ecc71";
+                ctx.beginPath();
+                ctx.moveTo(-8, -8);
+                ctx.lineTo(8, 0);
+                ctx.lineTo(-8, 8);
+                ctx.stroke();
+                ctx.restore();
+            } else {
+                ctx.fillStyle = this.type === "laser" ? "#2ecc71" : (this.type === "water" ? "#3498db" : "#f1c40f");
+                ctx.beginPath(); ctx.arc(this.x, this.y, 5, 0, Math.PI * 2); ctx.fill();
+            }
+        }
+    }
+
+    /** 8. CORE FUNCTIONS & LOOP */
+    function drawMap() {
+        ctx.fillStyle = currentMap.bg; 
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        ctx.strokeStyle = 'rgba(0,0,0,0.1)'; ctx.lineWidth = 1;
+        for (let c = 0; c <= COLS; c++) { ctx.beginPath(); ctx.moveTo(c*TILE_SIZE, 0); ctx.lineTo(c*TILE_SIZE, canvas.height); ctx.stroke(); }
+        for (let r = 0; r <= ROWS; r++) { ctx.beginPath(); ctx.moveTo(0, r*TILE_SIZE); ctx.lineTo(canvas.width, r*TILE_SIZE); ctx.stroke(); }
+
+        for (let path of currentMap.paths) {
+            ctx.strokeStyle = currentMap.pathOutline; ctx.lineWidth = 44; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+            ctx.beginPath(); ctx.moveTo(path[0][0]*TILE_SIZE + 25, path[0][1]*TILE_SIZE + 25);
+            for (let i = 1; i < path.length; i++) ctx.lineTo(path[i][0]*TILE_SIZE + 25, path[i][1]*TILE_SIZE + 25);
+            ctx.stroke();
+            ctx.strokeStyle = currentMap.pathFill; ctx.lineWidth = 36; ctx.stroke();
+        }
+    }
+
+    function startWave() {
+        if (waveActive) return;
+        initAudio();
+        waveActive = true;
+        enemiesToSpawn = 10 + Math.floor(wave * 1.5);
+        spawnTimer = 30; updateUI();
+    }
+
+    canvas.addEventListener('mousemove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        mouseX = e.clientX - rect.left; mouseY = e.clientY - rect.top;
+    });
+
+    canvas.addEventListener('mousedown', (e) => {
+        initAudio();
+        const c = Math.floor(mouseX / TILE_SIZE), r = Math.floor(mouseY / TILE_SIZE);
+        
+        let clickedTower = towers.find(t => t.c === c && t.r === r);
+        if (clickedTower) {
+            selectedPlacedTower = clickedTower; selectedTowerKey = null;
+            document.querySelectorAll('.tower-btn').forEach(btn => btn.classList.remove('selected'));
+            updateUI(); return;
+        } else {
+            selectedPlacedTower = null; updateUI();
+        }
+        
+        if (!selectedTowerKey) return;
+        const type = towerTypes[selectedTowerKey];
+        
+        let onPath = false;
+        for (let path of currentMap.paths) {
+            for (let i = 0; i < path.length - 1; i++) {
+                let p1 = path[i], p2 = path[i+1];
+                let minC = Math.min(p1[0], p2[0]), maxC = Math.max(p1[0], p2[0]);
+                let minR = Math.min(p1[1], p2[1]), maxR = Math.max(p1[1], p2[1]);
+                if (c >= minC && c <= maxC && r >= minR && r <= maxR) { onPath = true; break; }
+            }
+            if(onPath) break;
+        }
+        
+        let occupied = towers.some(t => t.c === c && t.r === r);
+        if (!onPath && !occupied) {
+            if (money >= type.cost) {
+                money -= type.cost; towers.push(new Tower(c, r, selectedTowerKey));
+                sfx.place(); updateUI(); saveGame();
+            } else sfx.error();
+        }
+    });
+
+    function gameLoop() {
+        if (gameOver) {
+            ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#e74c3c'; ctx.font = 'bold 60px Arial'; ctx.textAlign = 'center';
+            ctx.fillText("GAME OVER", canvas.width/2, canvas.height/2);
+            ctx.fillStyle = 'white'; ctx.font = '30px Arial';
+            ctx.fillText(`You reached Wave ${wave}`, canvas.width/2, canvas.height/2 + 50);
+            return;
+        }
+        
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawMap();
+        
+        let updatesPerFrame = isFastForward ? 2 : 1;
+        
+        for (let u = 0; u < updatesPerFrame; u++) {
+            if (waveActive && enemiesToSpawn > 0) {
+                spawnTimer--;
+                if (spawnTimer <= 0) {
+                    let variant = "Blue";
+                    if (wave % 10 === 0 && enemiesToSpawn === 1) variant = "Boss";
+                    else {
+                        let typesAllowed = ["Blue"];
+                        if (wave >= 4) typesAllowed.push("Green");
+                        if (wave >= 8) typesAllowed.push("Red");
+                        if (wave >= 12) typesAllowed.push("Purple");
+                        variant = typesAllowed[Math.floor(Math.random() * typesAllowed.length)];
+                    }
+                    enemies.push(new Enemy(wave, variant));
+                    enemiesToSpawn--; spawnTimer = Math.max(15, 45 - wave);
+                }
+            } else if (waveActive && enemiesToSpawn === 0 && enemies.length === 0) {
+                waveActive = false;
+                projectiles = []; 
+                
+                let waveIncome = 50 + (wave * 10);
+                let toucanBonus = 0;
+                for (let t of towers) {
+                    if (t.name === "Toucan") toucanBonus += t.getStats().tokensPerWave;
+                }
+                money += (waveIncome + toucanBonus);
+                wave++; updateUI(); saveGame();
+            }
+            
+            for (let t of towers) t.update();
+            
+            for (let i = projectiles.length - 1; i >= 0; i--) {
+                if (projectiles[i].update()) projectiles.splice(i, 1);
+            }
+            
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                let e = enemies[i];
+                if (e.update()) enemies.splice(i, 1);
+                else if (e.health <= 0) {
+                    sfx.pop(); money += e.reward; enemies.splice(i, 1); updateUI();
+                }
+            }
+        }
+        
+        for (let t of towers) t.draw();
+        for (let p of projectiles) p.draw();
+        for (let e of enemies) e.draw();
+        
+        if (selectedTowerKey && !waveActive && !selectedPlacedTower) {
+            const c = Math.floor(mouseX / TILE_SIZE), r = Math.floor(mouseY / TILE_SIZE);
+            const type = towerTypes[selectedTowerKey];
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.2)'; ctx.fillRect(c * TILE_SIZE, r * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+            if(type.range > 0) {
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)'; ctx.beginPath();
+                ctx.arc(c * TILE_SIZE + 25, r * TILE_SIZE + 25, type.range, 0, Math.PI * 2); ctx.stroke();
+            }
+        }
+        
+        requestAnimationFrame(gameLoop);
+    }
+    
+    window.onload = () => { initUI(); gameLoop(); };
+</script>
+</body>
+</html>
